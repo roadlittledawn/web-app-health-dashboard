@@ -1,12 +1,15 @@
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from "jose";
 
 /**
- * Verification of clang-auth access tokens (the `ca_access` cookie).
+ * Verification of clang-auth access tokens.
  *
- * clang-auth (https://auth.clintonlangosch.com) signs a short-lived ES256 JWT
- * and sets it on the parent domain, so every *.clintonlangosch.com app receives
- * it. We verify it locally against the service's public JWKS: no call to the
- * auth service per request. See docs/clang-auth-migration.md.
+ * clang-auth (https://auth.clintonlangosch.com) signs a short-lived ES256 JWT.
+ * Browsers get it as the `ca_access` cookie on the parent domain, so every
+ * *.clintonlangosch.com app receives it. The local MCP server exchanges a
+ * clang-auth API key for the same kind of token and sends it as
+ * `Authorization: Bearer`. Either way we verify it locally against the
+ * service's public JWKS: no call to the auth service per request. See
+ * docs/clang-auth-migration.md and docs/mcp-clang-auth-api-key.md.
  *
  * No database, Next.js or Netlify imports on purpose: used by proxy.ts,
  * lib/authenticate.ts (Netlify Functions) and scripts/test/auth.test.ts.
@@ -21,6 +24,8 @@ export interface AccessClaims {
   /** app slug -> roles, e.g. { health: ["admin"] } */
   apps: Record<string, string[]>;
   exp: number;
+  /** How the user authenticated, e.g. ["api_key"] for an exchanged API key. */
+  amr?: string[];
 }
 
 /** A verified token that grants access to this app. */
@@ -32,6 +37,8 @@ export interface Identity {
   roles: string[];
   /** Token expiry, seconds since the epoch. */
   exp: number;
+  /** The token's `amr` claim, when it has one (for logging). */
+  amr?: string[];
 }
 
 /**
@@ -109,7 +116,22 @@ export function grantFor(claims: Pick<AccessClaims, "apps">, appSlug: string): s
   return Array.isArray(roles) ? roles : null;
 }
 
-/** Turn a raw cookie value (or its absence) into this app's auth state. */
+/**
+ * Which token a request carries. No `Authorization` header: the cookie. A
+ * well-formed `Bearer <token>`: that token, and the cookie is ignored.
+ * Any other `Authorization` value: undefined (so 401), never the cookie. A bad
+ * machine credential must fail, not quietly become whoever's cookie is there.
+ */
+export function requestToken(
+  authorization: string | null | undefined,
+  cookie: string | undefined,
+): string | undefined {
+  if (authorization === null || authorization === undefined) return cookie;
+  const match = /^Bearer\s+(\S+)\s*$/i.exec(authorization);
+  return match?.[1];
+}
+
+/** Turn a raw token (or its absence) into this app's auth state. */
 export async function resolveToken(
   token: string | undefined,
   settings: AuthSettings = authSettings(),
@@ -124,16 +146,17 @@ export async function resolveToken(
   }
   const roles = grantFor(claims, settings.appSlug);
   if (!roles) return { status: "forbidden", email: claims.email };
-  return {
-    status: "ok",
-    identity: {
-      sub: claims.sub,
-      email: claims.email.toLowerCase(),
-      name: claims.name ?? null,
-      roles,
-      exp: claims.exp,
-    },
+  const identity: Identity = {
+    sub: claims.sub,
+    email: claims.email.toLowerCase(),
+    name: claims.name ?? null,
+    roles,
+    exp: claims.exp,
   };
+  if (Array.isArray(claims.amr) && claims.amr.every((m) => typeof m === "string")) {
+    identity.amr = claims.amr;
+  }
+  return { status: "ok", identity };
 }
 
 /** The auth service's sign-in page, returning to `returnTo` afterwards. */

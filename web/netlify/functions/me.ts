@@ -3,9 +3,10 @@ import { authenticate } from "../../lib/authenticate";
 
 /**
  * GET /api/me
- * The signed-in user and token expiry, from the clang-auth cookie. Drives
- * AuthProvider (sign-in state and proactive refresh). 401 without a valid
- * token, 403 with a token that has no `health` grant.
+ * The signed-in user and token expiry, from the clang-auth cookie or a Bearer
+ * token. Drives AuthProvider (sign-in state and proactive refresh), and lets
+ * the MCP server or curl check whose key it is. 401 without a valid token,
+ * 403 with a token that has no `health` grant.
  */
 export const handler: Handler = async (event: HandlerEvent): Promise<HandlerResponse> => {
   if (event.httpMethod !== "GET") {
@@ -18,14 +19,6 @@ export const handler: Handler = async (event: HandlerEvent): Promise<HandlerResp
 
   const auth = await authenticate(event);
   if (!auth.ok) return auth.response;
-  if (auth.principal.kind !== "user") {
-    return {
-      statusCode: 400,
-      body: JSON.stringify({ error: { code: "NOT_A_USER", message: "/api/me needs a browser session" } }),
-      headers: { "Content-Type": "application/json" },
-    };
-  }
-
   const { sub, email, name, roles, exp } = auth.principal.identity;
   return {
     statusCode: 200,

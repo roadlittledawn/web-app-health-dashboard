@@ -134,7 +134,7 @@ Both paths now end in the same `resolveToken()`: one verifier, one access rule (
 
 Each task is one commit on `feat/mcp-clang-auth-api-key`. Every commit must pass `npm run lint`, `npm run test:auth` and `npm run build`, and after task 2 also `npm test -w mcp-server`. Out of scope: an "API keys" link in the UI (the README documents the `/keys` URL instead), promoting to `main`, and Netlify env changes (P1, C1 and C2 are yours).
 
-- [ ] **1. feat(auth): verify clang-auth Bearer tokens on the API**
+- [x] **1. feat(auth): verify clang-auth Bearer tokens on the API**
   - Covers: Goal 1, Goal 3, Goal 4; K1–K6
   - Change: steps 1.1, 1.2, 1.3 and 1.5. After this commit the old static key gets `401`, so the MCP server stays down until task 2.
   - Verify: `npm run test:auth` with the new Bearer cases from 1.5. Manual: none.

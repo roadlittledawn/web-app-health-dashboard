@@ -1,28 +1,30 @@
 import type { HandlerEvent, HandlerResponse } from "@netlify/functions";
-import { createHash, timingSafeEqual } from "node:crypto";
 import {
   ACCESS_COOKIE,
   isSameOrigin,
   readCookie,
+  requestToken,
   resolveToken,
   type AuthSettings,
   type Identity,
 } from "./clang-auth";
 
 /**
- * Authentication for Netlify Functions. Two ways in:
+ * Authentication for Netlify Functions. Both ways in carry a clang-auth access
+ * token with a `health` grant, checked by the same resolveToken():
  *
- * 1. Browser: the clang-auth `ca_access` cookie, with a `health` grant.
- *    State-changing methods must also come from this app's own origin (CSRF:
- *    the cookie is shared across *.clintonlangosch.com).
- * 2. Local MCP server: `Authorization: Bearer <key>`, where sha256(key) equals
- *    `MCP_API_KEY_SHA256`. Never sent automatically by a browser, so no CSRF
- *    check. DELETE is refused: deletes stay in the web UI.
+ * 1. Browser: the `ca_access` cookie. State-changing methods must also come
+ *    from this app's own origin (CSRF: the cookie is shared across
+ *    *.clintonlangosch.com).
+ * 2. Local MCP server: `Authorization: Bearer <token>`, a token it got by
+ *    exchanging a clang-auth API key. A present header always wins over the
+ *    cookie, and a bad one is 401. Never sent automatically by a browser, so
+ *    no CSRF check. DELETE is refused: deletes stay in the web UI.
  *
- * See docs/clang-auth-migration.md (D3, D6).
+ * See docs/clang-auth-migration.md (D6) and docs/mcp-clang-auth-api-key.md.
  */
 
-export type Principal = { kind: "user"; identity: Identity } | { kind: "api-key" };
+export type Principal = { kind: "user"; identity: Identity; via: "cookie" | "bearer" };
 
 export type AuthResult = { ok: true; principal: Principal } | { ok: false; response: HandlerResponse };
 
@@ -64,14 +66,6 @@ export function requestOrigin(event: Pick<HandlerEvent, "headers" | "rawUrl">): 
   }
 }
 
-/** Constant-time check of a presented key against the stored hex SHA-256. */
-export function apiKeyMatches(presented: string, expectedSha256Hex: string | undefined): boolean {
-  if (!expectedSha256Hex || !/^[0-9a-f]{64}$/i.test(expectedSha256Hex)) return false;
-  const actual = createHash("sha256").update(presented, "utf8").digest();
-  const expected = Buffer.from(expectedSha256Hex, "hex");
-  return timingSafeEqual(actual, expected);
-}
-
 export async function authenticate(
   event: Pick<HandlerEvent, "headers" | "httpMethod" | "rawUrl">,
   settings?: AuthSettings,
@@ -79,21 +73,21 @@ export async function authenticate(
   const method = (event.httpMethod || "GET").toUpperCase();
 
   const authorization = header(event, "authorization");
-  if (authorization !== undefined) {
-    // A bearer header means the key path, even if a cookie is also present.
-    const key = authorization.startsWith("Bearer ") ? authorization.slice(7).trim() : "";
-    if (!key || !apiKeyMatches(key, process.env.MCP_API_KEY_SHA256)) {
-      return fail(401, "UNAUTHORIZED", "Invalid API key");
-    }
+  const via = authorization !== undefined ? "bearer" : "cookie";
+  const token = requestToken(authorization, readCookie(header(event, "cookie"), ACCESS_COOKIE));
+
+  const state = await resolveToken(token, settings);
+  if (state.status === "anonymous") {
+    return fail(401, "UNAUTHORIZED", via === "bearer" ? "Invalid or expired token" : "Sign in required");
+  }
+  if (state.status === "forbidden") return fail(403, "FORBIDDEN", "No access to this app");
+
+  if (via === "bearer") {
     if (method === "DELETE") {
       return fail(403, "FORBIDDEN", "Deletes are only available in the web UI");
     }
-    return { ok: true, principal: { kind: "api-key" } };
+    return { ok: true, principal: { kind: "user", identity: state.identity, via } };
   }
-
-  const state = await resolveToken(readCookie(header(event, "cookie"), ACCESS_COOKIE), settings);
-  if (state.status === "anonymous") return fail(401, "UNAUTHORIZED", "Sign in required");
-  if (state.status === "forbidden") return fail(403, "FORBIDDEN", "No access to this app");
 
   if (!SAFE_METHODS.has(method)) {
     const origin = requestOrigin(event);
@@ -101,5 +95,5 @@ export async function authenticate(
       return fail(403, "FORBIDDEN", "Cross-origin request refused");
     }
   }
-  return { ok: true, principal: { kind: "user", identity: state.identity } };
+  return { ok: true, principal: { kind: "user", identity: state.identity, via } };
 }
