@@ -139,7 +139,7 @@ Each task is one commit on `feat/mcp-clang-auth-api-key`. Every commit must pass
   - Change: steps 1.1, 1.2, 1.3 and 1.5. After this commit the old static key gets `401`, so the MCP server stays down until task 2.
   - Verify: `npm run test:auth` with the new Bearer cases from 1.5. Manual: none.
 
-- [ ] **2. feat(mcp): exchange a clang-auth API key for access tokens**
+- [x] **2. feat(mcp): exchange a clang-auth API key for access tokens**
   - Covers: Goal 1; K1, K8, K9, K11
   - Change: steps 2.1–2.4 and 2.6, including `npm test -w mcp-server` in `.github/workflows/pr-validation.yml`.
   - Verify: `npm test -w mcp-server`, `npm run typecheck -w mcp-server` and `npm run build -w mcp-server`. Manual: rollout step 2, the local end-to-end check. Local clang-auth, `netlify dev`, and a P2 key in `mcp-server/.env` pointed at the local URLs. In Claude Code, `/mcp` connects, "What's my latest incident?" works, a tool call with an empty key returns the "create a key" message, and `curl` with a local token gets `403` on `DELETE`.

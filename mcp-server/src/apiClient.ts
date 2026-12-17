@@ -1,25 +1,11 @@
-import { config as loadEnv } from "dotenv";
-import { fileURLToPath } from "node:url";
-import nodePath from "node:path";
+import { apiKeyClient, ApiKeyRejectedError } from "./auth.js";
+import type { Config } from "./config.js";
 
-// Load mcp-server/.env regardless of the process's cwd (Claude Code spawns
-// this from the repo root via .mcp.json, not from inside mcp-server/).
-const __dirname = nodePath.dirname(fileURLToPath(import.meta.url));
-loadEnv({ path: nodePath.resolve(__dirname, "../.env") });
-
-const API_BASE_URL = process.env.API_BASE_URL;
-const MCP_API_TOKEN = process.env.MCP_API_TOKEN;
-
-if (!API_BASE_URL) {
-  throw new Error(
-    "API_BASE_URL is not set. Copy mcp-server/.env.example to mcp-server/.env and configure it."
-  );
-}
-if (!MCP_API_TOKEN) {
-  throw new Error(
-    "MCP_API_TOKEN is not set. Generate one with `npm run generate-mcp-key` (from the repo root) and add it to mcp-server/.env."
-  );
-}
+/**
+ * HTTP client for the dashboard API. Every request carries a clang-auth access
+ * token, exchanged from CLANG_AUTH_API_KEY by auth.ts. index.ts calls
+ * configureApiClient() once at startup; the tool files use `apiClient`.
+ */
 
 export class ApiError extends Error {
   status: number;
@@ -33,10 +19,54 @@ export class ApiError extends Error {
   }
 }
 
+/** CLANG_AUTH_API_KEY is not set. Thrown before any network call. */
+export class MissingApiKeyError extends Error {
+  constructor() {
+    super("CLANG_AUTH_API_KEY is not set");
+    this.name = "MissingApiKeyError";
+  }
+}
+
+type AuthFetch = (input: string | URL, init?: RequestInit) => Promise<Response>;
+
+let state: { apiBaseUrl: string; authBaseUrl: string; authFetch: AuthFetch } | undefined;
+
+/** Set the API URL and credentials. `fetchImpl` is for tests. */
+export function configureApiClient(config: Config, fetchImpl: typeof fetch = fetch): void {
+  const authFetch: AuthFetch = config.apiKey
+    ? apiKeyClient({ authBaseUrl: config.authBaseUrl, apiKey: config.apiKey, fetch: fetchImpl }).fetch
+    : async () => {
+        throw new MissingApiKeyError();
+      };
+  state = { apiBaseUrl: config.apiBaseUrl, authBaseUrl: config.authBaseUrl, authFetch };
+}
+
+function configured() {
+  if (!state) throw new Error("API client is not configured: call configureApiClient() first");
+  return state;
+}
+
+/** Turn a key problem into an ApiError that says what to do about it. */
+function keyError(error: unknown): ApiError | undefined {
+  const fix = `Create a new key at ${configured().authBaseUrl}/keys?app=health and put it in mcp-server/.env as CLANG_AUTH_API_KEY, then reconnect with /mcp.`;
+  if (error instanceof MissingApiKeyError) {
+    return new ApiError(401, "API_KEY_MISSING", `CLANG_AUTH_API_KEY is not set. ${fix}`);
+  }
+  if (error instanceof ApiKeyRejectedError) {
+    return new ApiError(
+      401,
+      "API_KEY_REJECTED",
+      `clang-auth at ${configured().authBaseUrl} rejected the API key: it was revoked or expired, the user is disabled, ` +
+        `the health grant was removed, or the key was issued by a different clang-auth (check AUTH_BASE_URL). ${fix}`
+    );
+  }
+  return undefined;
+}
+
 type QueryParams = Record<string, string | number | boolean | undefined | null>;
 
 function buildUrl(path: string, params?: QueryParams): string {
-  const base = API_BASE_URL!.replace(/\/+$/, "");
+  const base = configured().apiBaseUrl;
   const url = new URL(`${base}/${path.replace(/^\/+/, "")}`);
   if (params) {
     for (const [key, value] of Object.entries(params)) {
@@ -56,14 +86,17 @@ async function request<T = unknown>(
   const url = buildUrl(path, options.params);
   const hasBody = options.body !== undefined;
 
-  const res = await fetch(url, {
-    method,
-    headers: {
-      Authorization: `Bearer ${MCP_API_TOKEN}`,
-      ...(hasBody ? { "Content-Type": "application/json" } : {}),
-    },
-    body: hasBody ? JSON.stringify(options.body) : undefined,
-  });
+  let res: Response;
+  try {
+    res = await configured().authFetch(url, {
+      method,
+      headers: hasBody ? { "Content-Type": "application/json" } : {},
+      // A string, so the 401 retry in auth.ts can send it again.
+      body: hasBody ? JSON.stringify(options.body) : undefined,
+    });
+  } catch (error) {
+    throw keyError(error) ?? error;
+  }
 
   const text = await res.text();
   let json: unknown = {};

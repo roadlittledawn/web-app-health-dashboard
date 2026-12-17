@@ -28,5 +28,8 @@ jobs:
       - name: Auth tests
         run: npm run test:auth
 
+      - name: MCP server tests
+        run: npm run typecheck -w mcp-server && npm test -w mcp-server
+
       - name: Build
         run: npm run build
