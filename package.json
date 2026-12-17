@@ -14,7 +14,6 @@
     "migrate": "npm run migrate -w web",
     "migrate:arrays": "npm run migrate:arrays -w web",
     "sync-strava-full": "npm run sync-strava-full -w web",
-    "test:auth": "npm run test:auth -w web",
-    "generate-mcp-key": "npm run generate-mcp-key -w web"
+    "test:auth": "npm run test:auth -w web"
   }
 }

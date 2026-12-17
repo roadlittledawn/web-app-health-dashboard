@@ -5,8 +5,9 @@ tools to read and write your Strava workouts, health incidents/logs, lab
 results, exercise library, and workout programs — by calling this repo's
 existing `/api/*` Netlify Functions over HTTP.
 
-It's a local-only (stdio) server. It authenticates to the API with an API
-key; the web app itself uses clang-auth for browser sign-in.
+It's a local-only (stdio) server. It authenticates with a
+[clang-auth](https://auth.clintonlangosch.com) API key, the same way the
+other clintonlangosch.com apps' MCP servers do. See [How auth works](#how-auth-works).
 
 ## Setup
 
@@ -14,18 +15,11 @@ key; the web app itself uses clang-auth for browser sign-in.
    ```
    npm install
    ```
-2. Generate an API key for this server (from the repo root):
-   ```
-   npm run generate-mcp-key
-   ```
-   It prints the key and its SHA-256. Set the hash as `MCP_API_KEY_SHA256`
-   in Netlify (and in the root `.env.local` for `netlify dev`). The key
-   itself goes only in `mcp-server/.env`. To rotate, run it again and update
-   both.
-3. Copy `.env.example` to `.env` and fill in:
-   - `API_BASE_URL` — `https://health.clintonlangosch.com/api` (or
-     `http://health.localtest.me:8888/api` for `netlify dev`)
-   - `MCP_API_TOKEN` — the key from step 2
+2. Create an API key at
+   <https://auth.clintonlangosch.com/keys?app=health>. Tick no roles: any
+   `health` grant is enough. The `ca_key_…` is shown once.
+3. Copy `.env.example` to `.env` and set `CLANG_AUTH_API_KEY` to the key.
+   The URLs default to production; see [Configuration](#configuration).
 4. Build it:
    ```
    npm run build
@@ -34,12 +28,53 @@ key; the web app itself uses clang-auth for browser sign-in.
    Code as `health-dashboard`. Restart Claude Code (or run `/mcp`) in this
    project and it should connect and list its tools.
 
+## Configuration
+
+Set in `mcp-server/.env`, loaded from there whatever the working directory.
+
+| Variable | Default | Notes |
+|---|---|---|
+| `CLANG_AUTH_API_KEY` | none (required) | `ca_key_…` for the `health` app. Without it the server still starts, and every tool call explains how to get one. |
+| `API_BASE_URL` | `https://health.clintonlangosch.com/api` | Include the `/api` prefix. Local: `http://health.localtest.me:8888/api` (`netlify dev`). |
+| `AUTH_BASE_URL` | `https://auth.clintonlangosch.com` | Local: `http://auth.localtest.me:4000`. |
+
+For local development, create the key in your **local** clang-auth
+(`http://auth.localtest.me:4000/keys?app=health`, signed in as a user with a
+`health` grant) and set both URLs to the local values. A key only works
+against the clang-auth that issued it: a local key sent to production is
+rejected with `API_KEY_REJECTED`.
+
+## How auth works
+
+1. On the first tool call, `src/auth.ts` exchanges the key at
+   `<AUTH_BASE_URL>/api/token` for a 15-minute access token (an ES256 JWT
+   with `amr: ["api_key"]`).
+2. Requests send the token as `Authorization: Bearer`. The API verifies it
+   like the browser's `ca_access` cookie: same signature check, same
+   `health` grant rule.
+3. The token is kept in memory only. It's re-exchanged about 60 seconds
+   before it expires, and once more if the API answers `401`.
+
+Bearer requests can read and write but can't `DELETE` (the API answers
+`403`); deletes stay in the web UI.
+
+**Revoking access:** revoke the key on `/keys`, remove your `health` grant,
+or disable the user in clang-auth. It takes effect within 15 minutes, with no
+Netlify change or redeploy. Then tool calls return `API_KEY_REJECTED`: create
+a new key, put it in `.env` and reconnect with `/mcp`.
+
+`src/auth.ts` is ported from clang-auth's
+`examples/node-app/src/api-key-client.ts` (integration guide §8). Keep the
+two in step if that contract changes.
+
 ## Development
 
 - `npm run dev` — run directly from TypeScript source with `tsx` (useful for
   quick local testing; rebuild+restart Claude Code to pick up changes since
   `.mcp.json` runs the compiled `dist/index.js`).
 - `npm run build` — compile to `dist/`.
+- `npm test` — the `node:test` suite in `test/` (key exchange and API client).
+- `npm run typecheck` — source and tests.
 
 ## Tools
 
@@ -88,7 +123,7 @@ These endpoints intentionally have no tool:
 - `DELETE /exercises`, `DELETE /workout-programs`, `DELETE /fitness-goals`:
   these permanently delete records, so deletes stay in the web UI.
 - `me`, `strava-oauth`: browser sign-in and OAuth endpoints, not data
-  actions. API-key requests can't `DELETE` at all (the API refuses them).
+  actions. Bearer requests can't `DELETE` at all (the API refuses them).
 
 ## Adding a tool
 

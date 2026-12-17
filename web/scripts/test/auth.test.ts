@@ -6,16 +6,13 @@
  * auth service and no network.
  */
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from "jose";
-import { setJwksForTesting, isSameOrigin, readCookie } from "../../lib/clang-auth";
+import { setJwksForTesting, isSameOrigin, readCookie, requestToken } from "../../lib/clang-auth";
 import { authenticate } from "../../lib/authenticate";
 
 const ISS = "https://auth.example.test";
 const settings = { authBaseUrl: ISS, appSlug: "health" };
 const APP = "https://health.example.test";
-const API_KEY = "test-key-123";
-process.env.MCP_API_KEY_SHA256 = createHash("sha256").update(API_KEY).digest("hex");
 
 let passed = 0;
 async function test(name: string, fn: () => Promise<void> | void) {
@@ -35,9 +32,21 @@ async function main() {
   setJwksForTesting(createLocalJWKSet({ keys: [jwk] }));
   const other = await generateKeyPair("ES256");
 
-  type Overrides = { apps?: Record<string, string[]>; iss?: string; exp?: number; kid?: string; key?: CryptoKey };
+  type Overrides = {
+    apps?: Record<string, string[]>;
+    iss?: string;
+    exp?: number;
+    kid?: string;
+    key?: CryptoKey;
+    amr?: string[];
+  };
   const sign = (o: Overrides = {}) =>
-    new SignJWT({ email: "Me@Example.test", name: "Me", apps: o.apps ?? { health: ["admin"] } })
+    new SignJWT({
+      email: "Me@Example.test",
+      name: "Me",
+      apps: o.apps ?? { health: ["admin"] },
+      ...(o.amr ? { amr: o.amr } : {}),
+    })
       .setProtectedHeader({ alg: "ES256", kid: o.kid ?? "k1" })
       .setSubject("user-1")
       .setIssuer(o.iss ?? ISS)
@@ -61,10 +70,8 @@ async function main() {
     const r = await authenticate(event("GET", cookie(await sign())), settings);
     assert.ok(r.ok);
     assert.equal(r.principal.kind, "user");
-    if (r.principal.kind === "user") {
-      assert.equal(r.principal.identity.email, "me@example.test");
-      assert.deepEqual(r.principal.identity.roles, ["admin"]);
-    }
+    assert.equal(r.principal.identity.email, "me@example.test");
+    assert.deepEqual(r.principal.identity.roles, ["admin"]);
   });
   await test("grant with no roles still counts", async () =>
     assert.equal(await status(event("GET", cookie(await sign({ apps: { health: [] } })))), 200));
@@ -101,25 +108,53 @@ async function main() {
   await test("cookie POST without Origin/Referer → 403", async () =>
     assert.equal(await status(event("POST", cookie(await sign()))), 403));
 
-  const bearer = (k: string) => ({ authorization: `Bearer ${k}` });
-  await test("API key GET → ok", async () => {
-    const r = await authenticate(event("GET", bearer(API_KEY)), settings);
-    assert.ok(r.ok && r.principal.kind === "api-key");
+  const bearer = (t: string) => ({ authorization: `Bearer ${t}` });
+  await test("cookie principal is via cookie", async () => {
+    const r = await authenticate(event("GET", cookie(await sign())), settings);
+    assert.ok(r.ok && r.principal.via === "cookie");
   });
-  await test("API key PATCH without Origin → ok", async () =>
-    assert.equal(await status(event("PATCH", bearer(API_KEY))), 200));
-  await test("API key DELETE → 403", async () => assert.equal(await status(event("DELETE", bearer(API_KEY))), 403));
-  await test("wrong API key → 401", async () => assert.equal(await status(event("GET", bearer("wrong"))), 401));
-  await test("bearer JWT (old style) → 401, even with a valid cookie", async () =>
-    assert.equal(await status(event("GET", { ...bearer(await sign()), ...cookie(await sign()) })), 401));
-  await test("API key unconfigured → 401", async () => {
-    const saved = process.env.MCP_API_KEY_SHA256;
-    delete process.env.MCP_API_KEY_SHA256;
-    try {
-      assert.equal(await status(event("GET", bearer(API_KEY))), 401);
-    } finally {
-      process.env.MCP_API_KEY_SHA256 = saved;
-    }
+  await test("bearer JWT GET → ok, identity from claims, via bearer", async () => {
+    const r = await authenticate(event("GET", bearer(await sign())), settings);
+    assert.ok(r.ok);
+    assert.equal(r.principal.via, "bearer");
+    assert.equal(r.principal.identity.email, "me@example.test");
+    assert.equal(r.principal.identity.amr, undefined);
+  });
+  await test("bearer PATCH from a foreign origin → ok (no CSRF check)", async () =>
+    assert.equal(await status(event("PATCH", { ...bearer(await sign()), origin: "https://evil.example.test" })), 200));
+  await test("bearer POST without Origin → ok", async () =>
+    assert.equal(await status(event("POST", bearer(await sign()))), 200));
+  await test("bearer DELETE → 403", async () => assert.equal(await status(event("DELETE", bearer(await sign()))), 403));
+  await test("bearer with no health grant → 403", async () =>
+    assert.equal(await status(event("GET", bearer(await sign({ apps: { photos: [] } })))), 403));
+  await test("bearer expired → 401", async () =>
+    assert.equal(await status(event("GET", bearer(await sign({ exp: Math.floor(Date.now() / 1000) - 120 })))), 401));
+  await test("bearer wrong issuer → 401", async () =>
+    assert.equal(await status(event("GET", bearer(await sign({ iss: "https://evil.test" })))), 401));
+  await test("bearer forged (another key) → 401", async () =>
+    assert.equal(await status(event("GET", bearer(await sign({ key: other.privateKey })))), 401));
+  await test("invalid bearer + valid cookie → 401, no cookie fallback", async () =>
+    assert.equal(await status(event("GET", { ...bearer("garbage"), ...cookie(await sign()) })), 401));
+  await test("Authorization: Basic + valid cookie → 401", async () =>
+    assert.equal(await status(event("GET", { authorization: "Basic eDp5", ...cookie(await sign()) })), 401));
+  await test("empty Authorization + valid cookie → 401", async () =>
+    assert.equal(await status(event("GET", { authorization: "", ...cookie(await sign()) })), 401));
+  await test("old static MCP key as bearer → 401", async () =>
+    assert.equal(await status(event("GET", bearer("0123456789abcdef0123456789abcdef"))), 401));
+  await test("api_key token → identity.amr set", async () => {
+    const r = await authenticate(event("GET", bearer(await sign({ amr: ["api_key"] }))), settings);
+    assert.ok(r.ok);
+    assert.deepEqual(r.principal.identity.amr, ["api_key"]);
+  });
+
+  await test("requestToken", () => {
+    assert.equal(requestToken(undefined, "c"), "c");
+    assert.equal(requestToken(null, "c"), "c");
+    assert.equal(requestToken("Bearer t", "c"), "t");
+    assert.equal(requestToken("bearer   t  ", "c"), "t");
+    assert.equal(requestToken("Bearer", "c"), undefined);
+    assert.equal(requestToken("Bearer a b", "c"), undefined);
+    assert.equal(requestToken("Basic t", "c"), undefined);
   });
 
   await test("helpers: readCookie, isSameOrigin", () => {
