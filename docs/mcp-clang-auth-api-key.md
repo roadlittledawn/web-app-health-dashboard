@@ -144,7 +144,7 @@ Each task is one commit on `feat/mcp-clang-auth-api-key`. Every commit must pass
   - Change: steps 2.1–2.4 and 2.6, including `npm test -w mcp-server` in `.github/workflows/pr-validation.yml`.
   - Verify: `npm test -w mcp-server`, `npm run typecheck -w mcp-server` and `npm run build -w mcp-server`. Manual: rollout step 2, the local end-to-end check. Local clang-auth, `netlify dev`, and a P2 key in `mcp-server/.env` pointed at the local URLs. In Claude Code, `/mcp` connects, "What's my latest incident?" works, a tool call with an empty key returns the "create a key" message, and `curl` with a local token gets `403` on `DELETE`.
 
-- [ ] **3. chore: remove the app-local MCP key**
+- [x] **3. chore: remove the app-local MCP key**
   - Covers: Goal 2; K10
   - Change: steps 1.4 and 2.5.
   - Verify: `grep -rn "MCP_API_TOKEN\|MCP_API_KEY_SHA256\|generate-mcp-key" --exclude-dir=node_modules --exclude-dir=.git .` matches only the docs that task 4 fixes. Checks pass. Manual: none.

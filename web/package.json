@@ -10,8 +10,7 @@
     "migrate": "npx ts-node scripts/migrate-health-data.ts",
     "migrate:arrays": "npx ts-node scripts/migrate-health-to-arrays.ts",
     "sync-strava-full": "npx ts-node scripts/sync-strava-full.ts",
-    "test:auth": "tsx scripts/test/auth.test.ts",
-    "generate-mcp-key": "node scripts/generate-mcp-key.mjs"
+    "test:auth": "tsx scripts/test/auth.test.ts"
   },
   "dependencies": {
     "@emotion/react": "^11.13.5",
