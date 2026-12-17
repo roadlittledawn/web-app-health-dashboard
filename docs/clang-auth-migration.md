@@ -30,11 +30,11 @@ browser ─▶ health.clintonlangosch.com
   │                    token but no `health`  → 403 (no redirect: it would loop)
   │  /api/* (each function, via authenticate()):
   │       Cookie ca_access, valid + health grant → OK  (writes also need same-origin Origin, D6)
-  │       Authorization: Bearer <MCP key>        → OK  (no DELETE, D3)
+  │       Authorization: Bearer <access token>   → OK  (no DELETE; see mcp-clang-auth-api-key.md)
   │       otherwise                              → 401 JSON → authFetch refreshes once, retries
   └─ AuthProvider refreshes ~60 s before exp via POST auth…/api/session/refresh
 
-Claude Code ─ stdio ─▶ mcp-server ─ Bearer <MCP key> ─▶ health.clintonlangosch.com/api/*
+Claude Code ─ stdio ─▶ mcp-server ─ Bearer <access token from a ca_key_…> ─▶ health.clintonlangosch.com/api/*
 ```
 
 ## Decisions
@@ -43,7 +43,7 @@ Claude Code ─ stdio ─▶ mcp-server ─ Bearer <MCP key> ─▶ health.clint
 |---|---|---|---|
 | D1 | Subdomain and slug | **`health.clintonlangosch.com`, slug `health`** (confirmed) | Matches the subdomain = slug convention. `health` is unused in the Netlify DNS zone (checked 2026-11-21). |
 | D2 | Access rule | Valid token whose `apps` contains `health`, **with any role**. No grant → `403`. | Single user, same as photos. Grant it only to yourself: the data is medical. |
-| D3 | Machine access (local MCP) | **App-local API key** (confirmed). `scripts/generate-mcp-key.mjs` prints a random 32-byte key and its SHA-256. Netlify stores only `MCP_API_KEY_SHA256`, and `authenticate()` compares the hash in constant time. Key requests can't use `DELETE`. | clang-auth has no long-lived or service tokens by design, and minted access tokens last 15 minutes. A hashed static key is how clang-auth treats its own admin key. Blocking `DELETE` matches the MCP README's rule that deletes stay in the web UI. Rotate by generating a new key and updating one env var. |
+| D3 | Machine access (local MCP) | **Superseded by [mcp-clang-auth-api-key.md](mcp-clang-auth-api-key.md)** (clang-auth API key). Originally: **App-local API key** (confirmed). `scripts/generate-mcp-key.mjs` prints a random 32-byte key and its SHA-256. Netlify stores only `MCP_API_KEY_SHA256`, and `authenticate()` compares the hash in constant time. Key requests can't use `DELETE`. | clang-auth has no long-lived or service tokens by design, and minted access tokens last 15 minutes. A hashed static key is how clang-auth treats its own admin key. Blocking `DELETE` matches the MCP README's rule that deletes stay in the web UI. Rotate by generating a new key and updating one env var. |
 | D4 | `AUTH_MODE` switch | **None.** Cut over directly. | Single user. Netlify can re-publish the previous production deploy in seconds, and the old env vars stay until cleanup. |
 | D5 | How the browser learns `AUTH_BASE_URL` | The root layout passes it as a prop to `AuthProvider`. | No `NEXT_PUBLIC_` variable, same as the other apps. |
 | D6 | CSRF | Cookie-authenticated `POST/PATCH/PUT/DELETE` require `Origin` (or the origin of `Referer`) to equal the request's own origin, else `403`. Bearer-key requests are exempt. | `ca_access` is `SameSite=Lax` and shared across the domain, so a sibling subdomain could otherwise post with it. A bearer key is never sent automatically. |

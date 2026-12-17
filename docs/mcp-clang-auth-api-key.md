@@ -4,7 +4,7 @@ Reference: clang-auth's `docs/integration-guide.md` §8 (in `~/Projects/service-
 
 ## Status
 
-Approved, 2026-12-16. In progress on `feat/mcp-clang-auth-api-key`. Supersedes decision D3 in [clang-auth-migration.md](clang-auth-migration.md).
+Implemented, pending prod rollout (2026-12-16, `feat/mcp-clang-auth-api-key`). Local end-to-end checks passed 2026-12-16. Next: Rollout steps 3–5, then Cleanup. Supersedes decision D3 in [clang-auth-migration.md](clang-auth-migration.md).
 
 ## Goal
 
@@ -149,7 +149,7 @@ Each task is one commit on `feat/mcp-clang-auth-api-key`. Every commit must pass
   - Change: steps 1.4 and 2.5.
   - Verify: `grep -rn "MCP_API_TOKEN\|MCP_API_KEY_SHA256\|generate-mcp-key" --exclude-dir=node_modules --exclude-dir=.git .` matches only the docs that task 4 fixes. Checks pass. Manual: none.
 
-- [ ] **4. docs: MCP server uses a clang-auth API key**
+- [x] **4. docs: MCP server uses a clang-auth API key**
   - Covers: Goal 3 (documented); close-out
   - Change: Part 3 in this repo. Set this plan's Status to "Implemented, pending prod rollout". Then, outside the repo with no commit, update the `dev-standards` skill's `references/agent-access.md` and `references/auth.md`. Push the branch and open the PR into `develop`.
   - Verify: the grep from task 3 matches only this plan and the superseded D3. The links in the READMEs resolve. Manual: you read the `mcp-server/README.md` setup section.

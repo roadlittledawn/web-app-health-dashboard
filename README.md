@@ -15,7 +15,7 @@ Personal health tracking dashboard. Sign-in is handled by [clang-auth](https://a
 - **Frontend**: Next.js 15+ with TypeScript
 - **Backend**: Netlify Functions (serverless)
 - **Database**: MongoDB
-- **Authentication**: clang-auth (ES256 `ca_access` cookie verified with `jose`); an API key for the local MCP server
+- **Authentication**: clang-auth (ES256 `ca_access` cookie verified with `jose`); the local MCP server sends a clang-auth access token exchanged from a clang-auth API key
 - **UI**: TailwindCSS
 - **Charts**: Recharts
 
@@ -56,10 +56,9 @@ Required environment variables:
 - `MONGODB_CONNECTION_STRING`: Your MongoDB connection string
 - `AUTH_BASE_URL`: the clang-auth service, `https://auth.clintonlangosch.com` (locally `http://auth.localtest.me:4000`)
 - `AUTH_APP_SLUG`: `health`
-- `MCP_API_KEY_SHA256`: SHA-256 of the local MCP server's API key (see below)
 - `STRAVA_CLIENT_ID` & `STRAVA_CLIENT_SECRET`: (Optional) For Strava integration
 
-### 3. Sign-in and the MCP API key
+### 3. Sign-in and the MCP server
 
 There's no login page or password in this app. Register it with clang-auth and grant yourself access (from outside the clang-auth repo for production):
 
@@ -70,13 +69,7 @@ clang-auth grant set <your email> health --role admin
 
 For local development, register `http://health.localtest.me:8888` in your **local** clang-auth instead and grant `dev@localtest.me`.
 
-The local MCP server authenticates with an API key. Generate one:
-
-```bash
-npm run generate-mcp-key
-```
-
-Put `MCP_API_TOKEN=<key>` in `mcp-server/.env`, and `MCP_API_KEY_SHA256=<hash>` in Netlify (and your root `.env.local`). API-key requests can read and write but can't delete.
+The local MCP server authenticates with a clang-auth API key: create one at `https://auth.clintonlangosch.com/keys?app=health` and put it in `mcp-server/.env` as `CLANG_AUTH_API_KEY`. The app stores no secret for it. MCP requests can read and write but can't delete. See [mcp-server/README.md](mcp-server/README.md).
 
 ### 4. Database Setup
 
@@ -139,7 +132,7 @@ automatically once the package directory is set correctly.
 │   ├── components/           # React components
 │   ├── lib/                  # Utilities
 │   │   ├── clang-auth.ts    # clang-auth token verification
-│   │   ├── authenticate.ts  # Function auth: cookie or MCP API key
+│   │   ├── authenticate.ts  # Function auth: cookie or Bearer token
 │   │   ├── authClient.ts    # Browser: authFetch, refresh, logout
 │   │   ├── mongodb.ts       # Database connection
 │   │   └── ...
@@ -155,7 +148,7 @@ automatically once the package directory is set correctly.
 
 ### Authentication
 
-Every endpoint requires either the clang-auth `ca_access` cookie (browser) or `Authorization: Bearer <MCP API key>` (no `DELETE`). Cookie-authenticated writes must come from the app's own origin.
+Every endpoint requires either the clang-auth `ca_access` cookie (browser) or `Authorization: Bearer <clang-auth access token>` (the MCP server; no `DELETE`). Cookie-authenticated writes must come from the app's own origin.
 
 - `GET /api/me` - The signed-in user and token expiry
 

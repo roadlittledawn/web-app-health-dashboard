@@ -9,7 +9,7 @@ This is a personal health tracking dashboard with AI-powered insights and analyt
 - **Frontend**: Next.js 15+ with App Router, TypeScript, React 19+
 - **Backend**: Netlify Functions (serverless)
 - **Database**: MongoDB (database name: `health-fitness`)
-- **Authentication**: clang-auth (shared SSO; ES256 `ca_access` cookie verified with `jose`) plus an API key for the local MCP server
+- **Authentication**: clang-auth (shared SSO; ES256 `ca_access` cookie verified with `jose`); the local MCP server sends clang-auth access tokens exchanged from a clang-auth API key
 - **UI**: TailwindCSS, Material-UI (MUI)
 - **AI**: none in the app; `mcp-server/` exposes the API to Claude Code
 - **Charts**: Recharts
@@ -33,7 +33,7 @@ server for Claude Code lives in `mcp-server/`.
 │   ├── components/           # React components
 │   ├── lib/                  # Shared utilities
 │   │   ├── clang-auth.ts    # clang-auth token verification
-│   │   ├── authenticate.ts  # Function auth: cookie or MCP API key
+│   │   ├── authenticate.ts  # Function auth: cookie or Bearer token
 │   │   ├── authClient.ts    # Browser: authFetch, refresh, logout
 │   │   ├── mongodb.ts       # Database connection
 │   │   ├── searchRanking.ts # Search result ranking algorithms
@@ -46,7 +46,7 @@ server for Claude Code lives in `mcp-server/`.
 │   │   ├── stats.ts         # Types for /api/ai-chat-stats
 │   │   └── ...
 │   ├── scripts/               # Utility scripts
-│   │   └── generate-mcp-key.mjs  # Generate the MCP server's API key
+│   │   └── test/auth.test.ts  # Auth tests (npm run test:auth)
 │   └── proxy.ts               # Route protection (Next.js proxy/middleware)
 └── mcp-server/                # Local MCP server exposing the app's API to Claude Code
 ```
@@ -59,7 +59,6 @@ Run from the repo root (these forward into the `web/` workspace):
 npm run dev               # Start Netlify Dev (app + functions) on localhost:8888
 npm run build             # Production build
 npm run lint               # Run ESLint (uses next/core-web-vitals and next/typescript configs)
-npm run generate-mcp-key  # API key for the local MCP server
 npm run test:auth         # Auth tests
 ```
 
@@ -84,7 +83,7 @@ npm run test:auth         # Auth tests
 ### Authentication
 
 - **Sign-in**: clang-auth at `AUTH_BASE_URL`. No passwords or signing secrets in this app. See `docs/clang-auth-migration.md`.
-- **Functions**: call `authenticate(event)` from `lib/authenticate.ts` first: `const auth = await authenticate(event); if (!auth.ok) return auth.response;`. It accepts the `ca_access` cookie (writes must be same-origin) or the MCP API key (`Authorization: Bearer`, no `DELETE`).
+- **Functions**: call `authenticate(event)` from `lib/authenticate.ts` first: `const auth = await authenticate(event); if (!auth.ok) return auth.response;`. It accepts the `ca_access` cookie (writes must be same-origin) or a clang-auth access token as `Authorization: Bearer` (the MCP server, which exchanges a clang-auth API key for it; no CSRF check, no `DELETE`). Both are verified by `resolveToken()`. See `docs/mcp-clang-auth-api-key.md`.
 - **Browser**: use `authFetch()` from `lib/authClient.ts` for `/api/*` calls; never store tokens. `useAuth()` from `components/AuthProvider.tsx` gives the signed-in user and `signOut()`.
 
 ### API Response Format
@@ -149,7 +148,6 @@ Serverless functions should return consistent response structures:
 Required environment variables (see `.env.example`):
 - `MONGODB_CONNECTION_STRING`: MongoDB connection URI
 - `AUTH_BASE_URL`, `AUTH_APP_SLUG`: clang-auth settings
-- `MCP_API_KEY_SHA256`: hash of the local MCP server's API key
 - `STRAVA_CLIENT_ID`, `STRAVA_CLIENT_SECRET` (optional): For Strava integration
 
 ### Documentation
